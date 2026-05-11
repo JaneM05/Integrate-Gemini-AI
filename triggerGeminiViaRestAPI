@@ -1,0 +1,79 @@
+// Use Gemini Rest API in Zoho
+		//====================================================================
+		// Trigger Gemini to Categorize the Email Message 
+		//====================================================================
+		// --- STARTS HERE ---
+		//====================================================================
+		// PROMPT
+		//====================================================================
+		// 	//------> Original PROMPT
+		promptText = "Act as an Intent Classification Expert. The Summary is " + geminiSummarizeText + " for ticket Id " + ticketId + ". Analyze the message. First, identify the main intent, formatted as a single string that combines the primary action, the specific subject, and the important keywords. Then search the 'Definitions' file via file_search using the summary and the customer's specific concern. Rank results from 0.0 to 1.0, prioritizing specific terms over generic ones. Do not deduct points for missing keywords; instead, begin with a base relevance score and add bonus points when specific customer keywords appear in the concern or definition-related columns. Return ONLY raw JSON with no markdown or prose. The matches array must contain a maximum of 5 objects, sorted by match_score in descending order. Every object inside matches must always contain all of these keys exactly: category, sub_category, department_id, priority, and match_score. Never omit a key. If a value is unavailable, use null instead of removing the key. Fields category, sub_category, department_id, and priority must be extracted verbatim from their respective columns only. category must come only from the Category column, sub_category must come only from the Sub-category column, department_id must come only from the Department ID column, and priority must come only from the Priority column. Never use text from the 'Definitions' column to populate category or sub_category. If a sub_category is identified, the parent category must also be populated; never return a non-null sub_category with an empty or null category. Do not invent, infer, rewrite, or hallucinate field values. If the highest score is below 0.60, return No Match Found for all keys in a single match object and include a detailed explanation in match_notes describing why the threshold was not met, including which records were close matches but failed. If there are valid matches, include a detailed explanation in match_notes describing why the top record received the highest match_score. Output must follow this exact JSON schema: {ticketId:str, summary:str, main_intent:str, keywords:{specific_keywords:list,generic_keywords:list}, match_notes:str, matches:[{category:str|null, sub_category:str|null, department_id:str|null, priority:str|null, match_score:float}]}";
+		//====================================================================
+		// Search Matches in People Operations Doc Store
+		//====================================================================
+		docReference = departmentName + " Doc";
+		//
+		requestBody = Map();
+		requestBody.put("contents",{{"parts":{{"text":promptText}}}});
+		requestBody.put("tools",{{"file_search":{"file_search_store_names":{deptStore}}}});
+		// Construct generationConfig 
+		genConfig = Map();
+		genConfig.put("temperature",0.0);
+		genConfig.put("thinkingConfig",{"thinkingLevel":"MINIMAL"});
+		requestBody.put("generationConfig",genConfig);
+		//
+		geminiResponse = invokeurl
+		[
+			url :"https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=" + geminiAPIKey
+			type :POST
+			parameters:requestBody.toString()
+			headers:{"Content-Type":"application/json"}
+			detailed:true
+		];
+		//info "geminiResponse: " + geminiResponse;
+		if(geminiResponse.getJSON("responseCode") == 200)
+		{
+			if(geminiResponse.getJSON("responseText").getJSON("candidates").getJSON("content") != null)
+			{
+				geminiOutputText = geminiResponse.getJSON("responseText").getJSON("candidates").getJSON("content").getJSON("parts").getJSON("text");
+				//====================================================================
+				// Clean the Gemini JSON response
+				//====================================================================
+				if(geminiOutputText.contains("```json"))
+				{
+					// Extract only the part between the backticks
+					cleanJson = geminiOutputText.getPrefix("```").getSuffix("```json").trim();
+					// If the above extraction is tricky due to formatting, use this:
+					cleanJson = geminiOutputText.replaceAll("```json","").replaceAll("```","").trim();
+					cleanJson = cleanJson.replaceAll("&","and");
+					cleanJson = cleanJson.remove("\n");
+					//check if its a valid Json
+					try 
+					{
+						cleanText = cleanJson.toMap();
+						proceedToJSONExtractions = "true";
+					}
+					catch (jsonError)
+					{
+						proceedToJSONExtractions = "false";
+						failureLog = "Error Encountered in converting Gemini Response into a JSON list. Error: " + jsonError;
+					}
+				}
+				else
+				{
+					// You can still strip HTML if it's a regular email/thread
+					cleanText = geminiOutputText.replaceAll("<[^>]*>","");
+					cleanText = cleanText.replaceAll("&","and");
+					cleanText = cleanText.remove("\n");
+					//check if its a valid Json
+					try 
+					{
+						cleanText = cleanText.toMap();
+						proceedToJSONExtractions = "true";
+					}
+					catch (jsonError)
+					{
+						proceedToJSONExtractions = "false";
+						failureLog = "Error Encountered in converting Gemini Response into a JSON list. Error: " + jsonError;
+					}
+				}
